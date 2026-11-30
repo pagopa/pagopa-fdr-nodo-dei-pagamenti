@@ -2,7 +2,7 @@ package eu.sia.pagopa
 
 import akka.actor.{ActorSystem, Props}
 import akka.testkit.TestActorRef
-import com.azure.storage.blob.{BlobAsyncClient, BlobClientBuilder}
+import com.azure.storage.blob.{BlobClient, BlobClientBuilder}
 import com.azure.storage.blob.options.BlobParallelUploadOptions
 import com.typesafe.config.ConfigFactory
 import eu.sia.pagopa.common.json.model.FdREventToHistory
@@ -14,7 +14,9 @@ import org.mockito.ArgumentMatchers.{any, anyString}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import reactor.core.publisher.Mono
+import com.azure.core.http.rest.Response
+import com.azure.core.util.Context
+import com.azure.storage.blob.models.BlockBlobItem
 import scalaxbmodel.nodoperpsp.NodoInviaFlussoRendicontazione
 
 import java.time.{Instant, LocalDateTime}
@@ -73,7 +75,7 @@ class FdRMetadataActorUnitTests
     )
 
     val blobClient =
-      Mockito.mock(classOf[BlobAsyncClient])
+      Mockito.mock(classOf[BlobClient])
 
     Mockito.when(blobClient.getAccountName)
       .thenReturn("test-account")
@@ -83,9 +85,11 @@ class FdRMetadataActorUnitTests
 
     Mockito.when(
       blobClient.uploadWithResponse(
-        any(classOf[BlobParallelUploadOptions])
+        any(classOf[BlobParallelUploadOptions]),
+        org.mockito.ArgumentMatchers.isNull[java.time.Duration](),
+        org.mockito.ArgumentMatchers.eq(Context.NONE)
       )
-    ).thenReturn(Mono.empty())
+    ).thenReturn(Mockito.mock(classOf[Response[BlockBlobItem]]))
 
     val construction = Mockito.mockConstruction(
       classOf[BlobClientBuilder],
@@ -105,7 +109,7 @@ class FdRMetadataActorUnitTests
           Mockito.when(builder.containerName(anyString()))
             .thenReturn(builder)
 
-          Mockito.when(builder.buildAsyncClient())
+          Mockito.when(builder.buildClient())
             .thenReturn(blobClient)
         }
       }
@@ -134,7 +138,11 @@ class FdRMetadataActorUnitTests
         )
 
         Mockito.verify(blobClient)
-          .uploadWithResponse(captor.capture())
+          .uploadWithResponse(
+            captor.capture(),
+            org.mockito.ArgumentMatchers.isNull[java.time.Duration](),
+            org.mockito.ArgumentMatchers.eq(Context.NONE)
+          )
 
         captor.getValue
 

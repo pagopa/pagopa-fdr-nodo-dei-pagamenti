@@ -1,7 +1,7 @@
 package eu.sia.pagopa.config.actor
 
 import akka.actor.ActorSystem
-import com.azure.core.util.BinaryData
+import com.azure.core.util.{BinaryData, Context}
 import com.azure.storage.blob.BlobClientBuilder
 import eu.sia.pagopa.Main.materializer.system
 import eu.sia.pagopa.common.actor.BaseActor
@@ -13,6 +13,7 @@ import eu.sia.pagopa.common.util.{Constant, Util}
 import eu.sia.pagopa.ActorProps
 import com.azure.storage.blob.options.BlobParallelUploadOptions
 import com.azure.storage.blob.models.BlobRequestConditions
+import scala.util.control.NonFatal
 
 import scala.jdk.CollectionConverters._
 import java.util.UUID
@@ -67,11 +68,12 @@ final case class FdRMetadataActor(repositories: Repositories, actorProps: ActorP
 
     val filename = s"${event.nifr.identificativoFlusso}_${UUID.randomUUID().toString}.xml.zip"
 
-    val blobAsyncClient = new BlobClientBuilder()
-      .connectionString(connectionString)
-      .blobName(filename)
-      .containerName(containerName)
-      .buildAsyncClient()
+    try {
+      val blobClient = new BlobClientBuilder()
+        .connectionString(connectionString)
+        .blobName(filename)
+        .containerName(containerName)
+        .buildClient()
 
     val metadata: Map[String, String] = Map(
       "elaborate" -> event.elaborate.toString,
@@ -104,20 +106,26 @@ final case class FdRMetadataActor(repositories: Repositories, actorProps: ActorP
       options.setTags(tags.asJava);
     }
 
-    blobAsyncClient.uploadWithResponse(options)
-      .subscribe(
-        _ => log.info(s"FDR1 blob uploaded successfully: $filename"),
-        error => log.error(error, s"Error uploading FDR1 blob: $filename")
+      blobClient.uploadWithResponse(
+        options,
+        null,
+        Context.NONE
       )
+      log.info(s"FDR1 blob uploaded successfully: $filename")
 
-    Some(
+      Some(
       BlobBodyRef(
-        Some(blobAsyncClient.getAccountName),
-        Some(blobAsyncClient.getContainerName),
+        Some(blobClient.getAccountName),
+        Some(blobClient.getContainerName),
         Some(filename),
         compressedBytes.length
       )
     )
+    } catch {
+      case NonFatal(error) =>
+        log.error(error, s"Error uploading FDR1 blob: $filename")
+        None
+    }
   }
 
   override def receive: Receive = {
