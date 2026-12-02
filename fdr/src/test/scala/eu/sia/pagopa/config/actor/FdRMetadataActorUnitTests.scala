@@ -53,7 +53,10 @@ class FdRMetadataActorUnitTests
     )
 
   private def captureUploadOptions(
-                                    elaborate: Boolean
+                                    elaborate: Boolean,
+                                    uploadFails: Boolean = false,
+                                    verifyResult: Option[BlobBodyRef] => Unit =
+                                    result => { result.isDefined shouldBe true }
                                   ): BlobParallelUploadOptions = {
 
     val repositories =
@@ -90,7 +93,15 @@ class FdRMetadataActorUnitTests
       blobClient.uploadWithResponse(
         any(classOf[BlobParallelUploadOptions])
       )
-    ).thenReturn(Mono.just(Mockito.mock(classOf[Response[BlockBlobItem]])))
+    ).thenReturn(
+      if (uploadFails) {
+        Mono.error[Response[BlockBlobItem]](
+          new RuntimeException("Simulated blob upload failure")
+        )
+      } else {
+        Mono.just(Mockito.mock(classOf[Response[BlockBlobItem]]))
+      }
+    )
 
     val construction = Mockito.mockConstruction(
       classOf[BlobClientBuilder],
@@ -135,7 +146,7 @@ class FdRMetadataActorUnitTests
         val future = method.invoke(actor, event, system)
           .asInstanceOf[Future[Option[BlobBodyRef]]]
 
-        Await.result(future, 5.seconds).isDefined shouldBe true
+        verifyResult(Await.result(future, 5.seconds))
 
         val captor = ArgumentCaptor.forClass(
           classOf[BlobParallelUploadOptions]
@@ -223,6 +234,42 @@ class FdRMetadataActorUnitTests
       timestamp.isBefore(before) shouldBe false
       timestamp.isAfter(after) shouldBe false
       timestampValue.endsWith("Z") shouldBe true
+    }
+
+    "return the expected blob reference when upload succeeds" in {
+
+      captureUploadOptions(
+        elaborate = true,
+        verifyResult = result => {
+
+          result.isDefined shouldBe true
+
+          val BlobBodyRef(account, container, filename, size) =
+            result.get
+
+          account shouldBe Some("test-account")
+          container shouldBe Some("fdr1-flows")
+
+          filename.isDefined shouldBe true
+          filename.get.startsWith("test-flow-id_") shouldBe true
+          filename.get.endsWith(".xml.zip") shouldBe true
+
+          size shouldBe eu.sia.pagopa.common.util.Util
+            .gzipContent("<xml>test payload</xml>".getBytes("UTF-8")).length
+        }
+      )
+    }
+
+    "return None when blob upload fails" in {
+
+      captureUploadOptions(
+        elaborate = true,
+        uploadFails = true,
+        verifyResult = result => {
+
+          result shouldBe None
+        }
+      )
     }
   }
 
