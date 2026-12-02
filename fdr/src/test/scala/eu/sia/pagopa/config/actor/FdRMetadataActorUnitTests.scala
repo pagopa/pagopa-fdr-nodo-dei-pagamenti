@@ -2,7 +2,7 @@ package eu.sia.pagopa
 
 import akka.actor.{ActorSystem, Props}
 import akka.testkit.TestActorRef
-import com.azure.storage.blob.{BlobClient, BlobClientBuilder}
+import com.azure.storage.blob.{BlobAsyncClient, BlobClientBuilder}
 import com.azure.storage.blob.options.BlobParallelUploadOptions
 import com.typesafe.config.ConfigFactory
 import eu.sia.pagopa.common.json.model.FdREventToHistory
@@ -15,13 +15,16 @@ import org.scalatest.BeforeAndAfterAll
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import com.azure.core.http.rest.Response
-import com.azure.core.util.Context
 import com.azure.storage.blob.models.BlockBlobItem
 import scalaxbmodel.nodoperpsp.NodoInviaFlussoRendicontazione
 
 import java.time.{Instant, LocalDateTime}
 import java.time.temporal.ChronoUnit
 import scala.jdk.CollectionConverters._
+import eu.sia.pagopa.common.message.BlobBodyRef
+import reactor.core.publisher.Mono
+import scala.concurrent.{Await, Future}
+import scala.concurrent.duration._
 
 class FdRMetadataActorUnitTests
   extends AnyWordSpec
@@ -75,7 +78,7 @@ class FdRMetadataActorUnitTests
     )
 
     val blobClient =
-      Mockito.mock(classOf[BlobClient])
+      Mockito.mock(classOf[BlobAsyncClient])
 
     Mockito.when(blobClient.getAccountName)
       .thenReturn("test-account")
@@ -85,11 +88,9 @@ class FdRMetadataActorUnitTests
 
     Mockito.when(
       blobClient.uploadWithResponse(
-        any(classOf[BlobParallelUploadOptions]),
-        org.mockito.ArgumentMatchers.isNull[java.time.Duration](),
-        org.mockito.ArgumentMatchers.eq(Context.NONE)
+        any(classOf[BlobParallelUploadOptions])
       )
-    ).thenReturn(Mockito.mock(classOf[Response[BlockBlobItem]]))
+    ).thenReturn(Mono.just(Mockito.mock(classOf[Response[BlockBlobItem]])))
 
     val construction = Mockito.mockConstruction(
       classOf[BlobClientBuilder],
@@ -109,7 +110,7 @@ class FdRMetadataActorUnitTests
           Mockito.when(builder.containerName(anyString()))
             .thenReturn(builder)
 
-          Mockito.when(builder.buildClient())
+          Mockito.when(builder.buildAsyncClient())
             .thenReturn(blobClient)
         }
       }
@@ -131,7 +132,10 @@ class FdRMetadataActorUnitTests
           )
 
         method.setAccessible(true)
-        method.invoke(actor, event, system)
+        val future = method.invoke(actor, event, system)
+          .asInstanceOf[Future[Option[BlobBodyRef]]]
+
+        Await.result(future, 5.seconds).isDefined shouldBe true
 
         val captor = ArgumentCaptor.forClass(
           classOf[BlobParallelUploadOptions]
@@ -139,9 +143,7 @@ class FdRMetadataActorUnitTests
 
         Mockito.verify(blobClient)
           .uploadWithResponse(
-            captor.capture(),
-            org.mockito.ArgumentMatchers.isNull[java.time.Duration](),
-            org.mockito.ArgumentMatchers.eq(Context.NONE)
+            captor.capture()
           )
 
         captor.getValue
