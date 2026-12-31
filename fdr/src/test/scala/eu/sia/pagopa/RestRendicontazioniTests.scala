@@ -79,6 +79,49 @@ class RestRendicontazioniTests() extends BaseUnitTest {
         )
       )
     }
+    "ko with non-SOAP HTML response from Nexi (WAF rejection) when reportingFtp is true" in {
+      val date = Instant.now()
+      val random = RandomStringUtils.randomNumeric(9)
+      val idFlusso = s"${date}${TestItems.PSP}-$random"
+      val regulation = "1234567890"
+
+      val jsonContent = convertFlussoRendicontazionePayload(idFlusso, String.valueOf(date.getEpochSecond), date.toString, regulation, pa = TestItems.PA_FTP)
+      val byteArrayFlow = gzipContent(jsonContent.getBytes)
+
+      await(
+        convertFlussoRendicontazioneActorPerRequestFile(
+          payload=Some("File payload"),
+          file=Some(byteArrayFlow),
+          testCase = Some("WAF_REJECTED"),
+          responseAssert = (resp, status) => {
+            assert(status == StatusCodes.INTERNAL_SERVER_ERROR.intValue)
+            assert(resp.contains("Unexpected non-SOAP (HTML) response"))
+            assert(resp.contains("supportId: 16867082688418633628"))
+          }
+        )
+      )
+    }
+    "ko with unexpected HTTP status from Nexi when reportingFtp is true" in {
+      val date = Instant.now()
+      val random = RandomStringUtils.randomNumeric(9)
+      val idFlusso = s"${date}${TestItems.PSP}-$random"
+      val regulation = "1234567890"
+
+      val jsonContent = convertFlussoRendicontazionePayload(idFlusso, String.valueOf(date.getEpochSecond), date.toString, regulation, pa = TestItems.PA_FTP)
+      val byteArrayFlow = gzipContent(jsonContent.getBytes)
+
+      await(
+        convertFlussoRendicontazioneActorPerRequestFile(
+          payload=Some("File payload"),
+          file=Some(byteArrayFlow),
+          testCase = Some("bad_request"),
+          responseAssert = (resp, status) => {
+            assert(status == StatusCodes.INTERNAL_SERVER_ERROR.intValue)
+            assert(resp.contains("Unexpected HTTP status for nodoInviaFlussoRendicontazione from Nexi (httpStatus: 400)"))
+          }
+        )
+      )
+    }
     "ko fdr fase3 error in date format" in {
       val date = Instant.now()
       val random = RandomStringUtils.randomNumeric(9)
