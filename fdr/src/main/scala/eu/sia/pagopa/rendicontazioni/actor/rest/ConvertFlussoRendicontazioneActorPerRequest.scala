@@ -308,6 +308,9 @@ case class ConvertFlussoRendicontazioneActorPerRequest(repositories: Repositorie
     ).recoverWith({
       case e => Future.failed(RestException("Failed to send nodoInviaFlussoRendicontazione: " + e.getMessage, "", StatusCodes.InternalServerError.intValue, e))
     }).flatMap(response => {
+      ConvertFlussoRendicontazioneActorPerRequest.checkNexiNonSoapResponse(response.statusCode, response.payload).foreach(message =>
+        throw RestException(message, "", StatusCodes.InternalServerError.intValue)
+      )
       if (response.payload.isDefined) {
         parseResponseNexi(response.payload.get) match {
           case Success(v) =>
@@ -354,6 +357,28 @@ case class ConvertFlussoRendicontazioneActorPerRequest(repositories: Repositorie
       body <- XmlEnum.str2nodoInviaFlussoRendicontazioneResponse_nodoperpsp(payloadResponse)
     } yield Some(body)) recoverWith { case e =>
       Failure(e)
+    }
+  }
+}
+
+object ConvertFlussoRendicontazioneActorPerRequest {
+
+  private val SupportIdPattern = """(?i)support ID is:\s*([0-9]+)""".r
+
+  /**
+   * Detects responses that are not SOAP messages (e.g. HTML block pages returned by a WAF in front of Nexi)
+   * or that have an unexpected HTTP status, so that a meaningful error is returned instead of an XSD validation error.
+   */
+  def checkNexiNonSoapResponse(statusCode: Int, payload: Option[String]): Option[String] = {
+    val head = payload.map(_.trim.take(512).toLowerCase).getOrElse("")
+    val isHtml = head.startsWith("<html") || head.startsWith("<!doctype html")
+    if (isHtml) {
+      val supportId = payload.flatMap(p => SupportIdPattern.findFirstMatchIn(p)).map(m => s", supportId: ${m.group(1)}").getOrElse("")
+      Some(s"Unexpected non-SOAP (HTML) response for nodoInviaFlussoRendicontazione from Nexi (httpStatus: $statusCode$supportId): request probably rejected by an intermediate component (e.g. WAF)")
+    } else if (!(statusCode >= 200 && statusCode < 300) && statusCode != StatusCodes.InternalServerError.intValue) {
+      Some(s"Unexpected HTTP status for nodoInviaFlussoRendicontazione from Nexi (httpStatus: $statusCode)")
+    } else {
+      None
     }
   }
 }
